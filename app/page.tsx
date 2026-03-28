@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import DatePicker from "react-datepicker";
 import { supabase } from "@/lib/supabase";
+import type { User } from "@supabase/supabase-js";
+import AuthForm from "@/components/AuthForm";
 
 type Holding = {
   id: number;
@@ -30,6 +32,7 @@ const weightOptions = [
   { label: "50 g", grams: 50 },
   { label: "100 g", grams: 100 },
 ];
+
 
 const brandOptions = ["Valcambi", "PAMP", "Emirates Gold"];
 
@@ -69,9 +72,15 @@ function formatDateForStorage(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function formatDisplayDate(dateString: string) {
+  return new Date(dateString).toLocaleDateString("en-GB");
+}
+
 export default function HomePage() {
   const [savedGoldPrice, setSavedGoldPrice] = useState<number>(0);
   const [goldPriceInput, setGoldPriceInput] = useState("");
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
 
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -88,50 +97,113 @@ export default function HomePage() {
   const [isSavingPrice, setIsSavingPrice] = useState(false);
   const [isSavingHolding, setIsSavingHolding] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  
+
+
 
   useEffect(() => {
-    loadInitialData();
-  }, []);
+  let isMounted = true;
 
-  async function loadInitialData() {
-    setIsLoading(true);
-    setErrorMessage("");
+  async function initializeApp() {
+    setIsAuthLoading(true);
 
-    try {
-      const [{ data: holdingsData, error: holdingsError }, { data: settingsData, error: settingsError }] =
-        await Promise.all([
-          supabase
-            .from("holdings")
-            .select("*")
-            .order("purchase_date", { ascending: false })
-            .order("id", { ascending: false }),
-          supabase
-            .from("settings")
-            .select("*")
-            .eq("id", 1)
-            .single(),
-        ]);
+    const {
+      data: { session },
+      error,
+    } = await supabase.auth.getSession();
 
-      if (holdingsError) throw holdingsError;
-      if (settingsError) throw settingsError;
+    if (!isMounted) return;
 
-      setHoldings((holdingsData as Holding[]) ?? []);
-
-      const currentGoldPrice = Number(settingsData?.current_gold_price_aed ?? 0);
-      setSavedGoldPrice(currentGoldPrice);
-      setGoldPriceInput(currentGoldPrice > 0 ? String(currentGoldPrice) : "");
-    } catch (error: unknown) {
-  console.error("Load error:", error);
-
-  if (error instanceof Error) {
-    setErrorMessage(`صار خطأ أثناء تحميل البيانات: ${error.message}`);
-  } else {
-    setErrorMessage("صار خطأ أثناء تحميل البيانات من قاعدة البيانات.");
-  }
-} finally {
-      setIsLoading(false);
+    if (error) {
+      console.error("Session error:", error);
+      setUser(null);
+      setIsAuthLoading(false);
+      return;
     }
+
+    setUser(session?.user ?? null);
+    setIsAuthLoading(false);
   }
+
+  initializeApp();
+
+  const {
+  data: { subscription },
+} = supabase.auth.onAuthStateChange((_event, session) => {
+  if (!isMounted) return;
+
+  setErrorMessage("");
+  setSuccessMessage("");
+  setUser(session?.user ?? null);
+  setIsAuthLoading(false);
+});
+
+  return () => {
+    isMounted = false;
+    subscription.unsubscribe();
+  };
+}, []);
+
+useEffect(() => {
+  if (isAuthLoading) return;
+
+  loadInitialData(user);
+}, [user, isAuthLoading]);
+
+async function loadInitialData(currentUser: User | null) {
+  setIsLoading(true);
+  setErrorMessage("");
+
+  if (!currentUser) {
+    setHoldings([]);
+    setSavedGoldPrice(0);
+    setGoldPriceInput("");
+    setIsLoading(false);
+    return;
+  }
+
+  try {
+    const holdingsQuery = supabase
+      .from("holdings")
+      .select("*")
+      .eq("user_id", currentUser.id)
+      .order("purchase_date", { ascending: false })
+      .order("id", { ascending: false });
+
+    const settingsQuery = supabase
+      .from("settings")
+      .select("*")
+      .eq("id", 1)
+      .single();
+
+    const [
+      { data: holdingsData, error: holdingsError },
+      { data: settingsData, error: settingsError },
+    ] = await Promise.all([holdingsQuery, settingsQuery]);
+
+    if (holdingsError) throw holdingsError;
+    if (settingsError) throw settingsError;
+
+    setHoldings((holdingsData as Holding[]) ?? []);
+
+    const currentGoldPrice = Number(settingsData?.current_gold_price_aed ?? 0);
+    setSavedGoldPrice(currentGoldPrice);
+    setGoldPriceInput(currentGoldPrice > 0 ? String(currentGoldPrice) : "");
+  } catch (error: unknown) {
+    console.error("Load error:", error);
+
+    if (error instanceof Error) {
+      setErrorMessage(`صار خطأ أثناء تحميل البيانات: ${error.message}`);
+    } else {
+      setErrorMessage("صار خطأ أثناء تحميل البيانات من قاعدة البيانات.");
+    }
+  } finally {
+    setIsLoading(false);
+  }
+}
+
 
   const currentGramPriceAed = savedGoldPrice;
   const currentOuncePriceUsd =
@@ -143,12 +215,12 @@ export default function HomePage() {
     () => holdings.reduce((sum, item) => sum + Number(item.weight_grams), 0),
     [holdings]
   );
-
+  
   const totalPurchaseCostAed = useMemo(
     () => holdings.reduce((sum, item) => sum + Number(item.purchase_total_aed), 0),
     [holdings]
   );
-
+  
   const totalCurrentValueAed = totalWeightGrams * currentGramPriceAed;
   const totalCurrentValueUsd = totalCurrentValueAed / USD_AED_RATE;
   const totalProfitAed = totalCurrentValueAed - totalPurchaseCostAed;
@@ -187,39 +259,67 @@ export default function HomePage() {
   }, [holdings]);
 
   async function saveCurrentGoldPrice() {
-    const trimmed = goldPriceInput.trim();
-
-    if (!trimmed) {
-      alert("أدخل سعر الغرام الجديد أولًا");
-      return;
-    }
-
-    const parsed = Number(trimmed);
-
-    if (Number.isNaN(parsed) || parsed <= 0) {
-      alert("أدخل سعر غرام صحيح أكبر من صفر");
-      return;
-    }
-
-    setIsSavingPrice(true);
-    setErrorMessage("");
-
-    try {
-      const { error } = await supabase
-        .from("settings")
-        .update({ current_gold_price_aed: parsed })
-        .eq("id", 1);
-
-      if (error) throw error;
-
-      setSavedGoldPrice(parsed);
-    } catch (error) {
-      console.error(error);
-      setErrorMessage("صار خطأ أثناء حفظ سعر الغرام الحالي.");
-    } finally {
-      setIsSavingPrice(false);
-    }
+  if (!user) {
+    setErrorMessage("يجب تسجيل الدخول أولًا.");
+    setSuccessMessage("");
+    return;
   }
+
+  const trimmed = goldPriceInput.trim();
+
+  if (!trimmed) {
+    alert("أدخل سعر الغرام الجديد أولًا");
+    return;
+  }
+
+  const parsed = Number(trimmed);
+
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    alert("أدخل سعر غرام صحيح أكبر من صفر");
+    return;
+  }
+
+  setIsSavingPrice(true);
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  try {
+    const { error } = await supabase
+      .from("settings")
+      .update({ current_gold_price_aed: parsed })
+      .eq("id", 1);
+
+    if (error) throw error;
+
+    setSavedGoldPrice(parsed);
+    setSuccessMessage("تم حفظ سعر الغرام الحالي بنجاح.");
+  } catch (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء حفظ سعر الغرام الحالي.");
+  } finally {
+    setIsSavingPrice(false);
+  }
+}
+
+async function handleLogout() {
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  const { error } = await supabase.auth.signOut();
+
+
+  if (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء تسجيل الخروج.");
+    return;
+  }
+
+  resetForm();
+  setHoldings([]);
+  setSavedGoldPrice(0);
+  setGoldPriceInput("");
+}
+
 
   function resetForm() {
     setPurchaseDate(null);
@@ -233,65 +333,120 @@ export default function HomePage() {
   }
 
   async function addOrUpdateHolding() {
-    if (
-      !purchaseDate ||
-      !selectedWeightLabel ||
-      !brand ||
-      !shop ||
-      !itemSerialNumber ||
-      !purchasePricePerGramAed ||
-      !purchaseTotalAed
-    ) {
-      alert("عبّي كل الحقول أولًا");
-      return;
-    }
+  const normalizedSerialNumber = itemSerialNumber.trim();
+  const normalizedBrand = brand.trim();
+  const normalizedShop = shop.trim();
 
-    const selectedWeight = weightOptions.find(
-      (item) => item.label === selectedWeightLabel
-    );
-
-    if (!selectedWeight) {
-      alert("اختر وزن صحيح");
-      return;
-    }
-
-    const payload = {
-      purchase_date: formatDateForStorage(purchaseDate),
-      weight_label: selectedWeight.label,
-      weight_grams: selectedWeight.grams,
-      brand,
-      shop,
-      item_serial_number: itemSerialNumber,
-      purchase_price_per_gram_aed: Number(purchasePricePerGramAed),
-      purchase_total_aed: Number(purchaseTotalAed),
-    };
-
-    setIsSavingHolding(true);
-    setErrorMessage("");
-
-    try {
-      if (editingId !== null) {
-        const { error } = await supabase
-          .from("holdings")
-          .update(payload)
-          .eq("id", editingId);
-
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from("holdings").insert(payload);
-
-        if (error) throw error;
-      }
-
-      await loadInitialData();
-      resetForm();
-    } catch (error) {
-      console.error(error);
-      setErrorMessage("صار خطأ أثناء حفظ السبيكة.");
-    } finally {
-      setIsSavingHolding(false);
-    }
+  if (!user) {
+    setErrorMessage("يجب تسجيل الدخول أولًا.");
+    setSuccessMessage("");
+    return;
   }
+
+  if (
+    !purchaseDate ||
+    !selectedWeightLabel ||
+    !normalizedBrand ||
+    !normalizedShop ||
+    !normalizedSerialNumber ||
+    !purchasePricePerGramAed ||
+    !purchaseTotalAed
+  ) {
+    alert("عبّي كل الحقول أولًا");
+    return;
+  }
+
+  const selectedWeight = weightOptions.find(
+    (item) => item.label === selectedWeightLabel
+  );
+
+  if (!selectedWeight) {
+    alert("اختر وزن صحيح");
+    return;
+  }
+
+  const duplicateHolding = holdings.find((item) => {
+    const sameSerial =
+      item.item_serial_number.trim().toLowerCase() ===
+      normalizedSerialNumber.toLowerCase();
+
+    if (!sameSerial) return false;
+
+    if (editingId !== null) {
+      return item.id !== editingId;
+    }
+
+    return true;
+  });
+
+  if (duplicateHolding) {
+    setErrorMessage("هذا السيريال نمبر موجود مسبقًا. أدخل سيريال مختلف.");
+    setSuccessMessage("");
+    const serialInput = document.getElementById(
+      "serial-input"
+    ) as HTMLInputElement | null;
+    serialInput?.focus();
+    return;
+  }
+
+  const payload = {
+    purchase_date: formatDateForStorage(purchaseDate),
+    weight_label: selectedWeight.label,
+    weight_grams: selectedWeight.grams,
+    brand: normalizedBrand,
+    shop: normalizedShop,
+    item_serial_number: normalizedSerialNumber,
+    purchase_price_per_gram_aed: Number(purchasePricePerGramAed),
+    purchase_total_aed: Number(purchaseTotalAed),
+    user_id: user.id,
+  };
+
+  const isEditMode = editingId !== null;
+
+  setIsSavingHolding(true);
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  try {
+    if (editingId !== null) {
+      const { error } = await supabase
+        .from("holdings")
+        .update(payload)
+        .eq("id", editingId)
+        .eq("user_id", user.id);
+
+      if (error) {
+        if (error.code === "23505") {
+          setErrorMessage("هذا السيريال نمبر موجود مسبقًا (من قاعدة البيانات).");
+          return;
+        }
+        throw error;
+      }
+    } else {
+      const { error } = await supabase.from("holdings").insert(payload);
+
+      if (error) {
+        if (error.code === "23505") {
+          setErrorMessage("هذا السيريال نمبر موجود مسبقًا (من قاعدة البيانات).");
+          return;
+        }
+        throw error;
+      }
+    }
+
+    await loadInitialData(user);
+    resetForm();
+
+    setSuccessMessage(
+      isEditMode ? "تم تعديل السبيكة بنجاح." : "تمت إضافة السبيكة بنجاح."
+    );
+  } catch (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء حفظ السبيكة.");
+  } finally {
+    setIsSavingHolding(false);
+  }
+}
 
   function startEditing(item: Holding) {
     setEditingId(item.id);
@@ -306,60 +461,98 @@ export default function HomePage() {
   }
 
   async function deleteHolding(id: number) {
-    const confirmed = window.confirm("متأكد أنك تريد حذف هذه السبيكة؟");
-    if (!confirmed) return;
+  const confirmed = window.confirm("متأكد أنك تريد حذف هذه السبيكة؟");
+  if (!confirmed) return;
 
-    setErrorMessage("");
-
-    try {
-      const { error } = await supabase.from("holdings").delete().eq("id", id);
-
-      if (error) throw error;
-
-      await loadInitialData();
-
-      if (editingId === id) {
-        resetForm();
-      }
-    } catch (error) {
-      console.error(error);
-      setErrorMessage("صار خطأ أثناء حذف السبيكة.");
-    }
+  if (!user) {
+    setErrorMessage("يجب تسجيل الدخول أولًا.");
+    setSuccessMessage("");
+    return;
   }
 
-  async function clearAllData() {
-    const confirmed = window.confirm("متأكد أنك تريد حذف كل البيانات؟");
-    if (!confirmed) return;
+  setErrorMessage("");
+  setSuccessMessage("");
 
-    setErrorMessage("");
+  try {
+    const { error } = await supabase
+      .from("holdings")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", user.id);
 
-    try {
-      const [{ error: holdingsDeleteError }, { error: settingsUpdateError }] =
-        await Promise.all([
-          supabase.from("holdings").delete().gt("id", 0),
-          supabase
-            .from("settings")
-            .update({ current_gold_price_aed: 0 })
-            .eq("id", 1),
-        ]);
+    if (error) throw error;
 
-      if (holdingsDeleteError) throw holdingsDeleteError;
-      if (settingsUpdateError) throw settingsUpdateError;
+    await loadInitialData(user);
 
-      setHoldings([]);
-      setSavedGoldPrice(0);
-      setGoldPriceInput("");
+    if (editingId === id) {
       resetForm();
-    } catch (error) {
-      console.error(error);
-      setErrorMessage("صار خطأ أثناء مسح البيانات.");
     }
+
+    setSuccessMessage("تم حذف السبيكة بنجاح.");
+  } catch (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء حذف السبيكة.");
   }
+}
+
+async function clearAllData() {
+  const confirmed = window.confirm("متأكد أنك تريد حذف كل البيانات؟");
+  if (!confirmed) return;
+
+  if (!user) {
+    setErrorMessage("يجب تسجيل الدخول أولًا.");
+    setSuccessMessage("");
+    return;
+  }
+
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  try {
+    const [{ error: holdingsDeleteError }, { error: settingsUpdateError }] =
+      await Promise.all([
+        supabase.from("holdings").delete().eq("user_id", user.id),
+        supabase
+          .from("settings")
+          .update({ current_gold_price_aed: 0 })
+          .eq("id", 1),
+      ]);
+
+    if (holdingsDeleteError) throw holdingsDeleteError;
+    if (settingsUpdateError) throw settingsUpdateError;
+
+    await loadInitialData(user);
+    resetForm();
+
+    setSuccessMessage("تم مسح جميع البيانات بنجاح.");
+  } catch (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء مسح البيانات.");
+  }
+}
 
   return (
-    <main className="min-h-screen bg-black text-white p-6">
+    <main className="min-h-screen bg-black text-white p-4 sm:p-6">
       <div className="max-w-[1600px] mx-auto">
         <h1 className="text-3xl font-bold mb-6">Gold Tracker</h1>
+
+{!user ? (
+  <AuthForm />
+) : (
+  <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-gray-800 bg-gray-900 p-4 sm:flex-row sm:items-center sm:justify-between">
+    <div>
+      <p className="text-sm text-gray-400">مسجل الدخول كـ</p>
+      <p className="font-medium break-all">{user.email}</p>
+    </div>
+
+    <button
+      onClick={handleLogout}
+      className="rounded-xl border border-gray-600 px-4 py-3 font-medium"
+    >
+      تسجيل الخروج
+    </button>
+  </div>
+)}
 
         {errorMessage && (
           <div className="mb-6 rounded-xl border border-red-700 bg-red-950 p-4 text-red-200">
@@ -367,12 +560,22 @@ export default function HomePage() {
           </div>
         )}
 
-        {isLoading ? (
-          <div className="rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center text-gray-300">
-            جاري تحميل البيانات...
-          </div>
-        ) : (
-          <>
+        {successMessage && (
+  <div className="mb-6 rounded-xl border border-green-700 bg-green-950 p-4 text-green-200">
+    {successMessage}
+  </div>
+)}
+
+        {isAuthLoading || isLoading ? (
+  <div className="rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center text-gray-300">
+    جاري تحميل البيانات...
+  </div>
+) : !user ? (
+  <div className="rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center text-gray-300">
+    سجّل الدخول للمتابعة.
+  </div>
+) : (
+  <>
             <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 mb-8">
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-end">
                 <div>
@@ -402,7 +605,7 @@ export default function HomePage() {
                   />
                 </div>
 
-                <div className="flex gap-3 flex-wrap">
+                <div className="flex flex-col sm:flex-row gap-3">
                   <button
                     onClick={saveCurrentGoldPrice}
                     disabled={isSavingPrice}
@@ -560,13 +763,14 @@ export default function HomePage() {
                 />
 
                 <input
-                  type="text"
-                  value={itemSerialNumber}
-                  onChange={(e) => setItemSerialNumber(e.target.value)}
-                  className="rounded-xl bg-black border border-gray-700 p-3 text-white"
-                  placeholder="السيريال نمبر"
-                  aria-label="السيريال نمبر"
-                />
+  id="serial-input"
+  type="text"
+  value={itemSerialNumber}
+  onChange={(e) => setItemSerialNumber(e.target.value)}
+  className="rounded-xl bg-black border border-gray-700 p-3 text-white"
+  placeholder="السيريال نمبر"
+  aria-label="السيريال نمبر"
+/>
 
                 <input
                   type="number"
@@ -587,7 +791,7 @@ export default function HomePage() {
                 />
               </div>
 
-              <div className="mt-4 flex gap-3">
+              <div className="mt-4 flex flex-col sm:flex-row gap-3">
                 <button
                   onClick={addOrUpdateHolding}
                   disabled={isSavingHolding}
@@ -612,167 +816,338 @@ export default function HomePage() {
             </section>
 
             <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
-              <h2 className="text-xl font-semibold mb-4">السبايك</h2>
+  <h2 className="text-xl font-semibold mb-4">السبايك</h2>
 
-              {displayHoldings.length === 0 ? (
-                <p className="text-gray-400">لا توجد سبايك مضافة بعد.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right border-collapse min-w-[1700px]">
-                    <thead>
-                      <tr className="border-b border-gray-800 text-gray-400">
-                        <th className="p-3">رقم السبيكة</th>
-                        <th className="p-3">التاريخ</th>
-                        <th className="p-3">الوزن</th>
-                        <th className="p-3">البراند</th>
-                        <th className="p-3">المحل</th>
-                        <th className="p-3">السيريال نمبر</th>
-                        <th className="p-3">سعر الغرام وقت الشراء</th>
-                        <th className="p-3">سعر الأونصة وقت الشراء بالدولار</th>
-                        <th className="p-3">سعر السيرتيفيكيت</th>
-                        <th className="p-3">نسبة السيرتيفيكيت</th>
-                        <th className="p-3">تكلفة الشراء</th>
-                        <th className="p-3">القيمة الحالية</th>
-                        <th className="p-3">الربح / الخسارة</th>
-                        <th className="p-3">نسبة الربح</th>
-                        <th className="p-3">إجراء</th>
-                      </tr>
-                    </thead>
+  {displayHoldings.length === 0 ? (
+    <p className="text-gray-400">لا توجد سبايك مضافة بعد.</p>
+  ) : (
+    <>
+      {/* Mobile Cards */}
+      <div className="grid grid-cols-1 gap-4 lg:hidden">
+        {displayHoldings.map((item) => {
+          const pureGoldValueAtPurchase =
+            Number(item.weight_grams) * Number(item.purchase_price_per_gram_aed);
 
-                    <tbody>
-                      {displayHoldings.map((item) => {
-                        const pureGoldValueAtPurchase =
-                          Number(item.weight_grams) *
-                          Number(item.purchase_price_per_gram_aed);
+          const purchaseOuncePriceUsd =
+            (Number(item.purchase_price_per_gram_aed) * OUNCE_GRAMS) /
+            USD_AED_RATE;
 
-                        const purchaseOuncePriceUsd =
-                          (Number(item.purchase_price_per_gram_aed) * OUNCE_GRAMS) /
-                          USD_AED_RATE;
+          const certificateFeeAed =
+            Number(item.purchase_total_aed) - pureGoldValueAtPurchase;
 
-                        const certificateFeeAed =
-                          Number(item.purchase_total_aed) - pureGoldValueAtPurchase;
+          const certificatePercent =
+            Number(item.purchase_total_aed) > 0
+              ? (certificateFeeAed / Number(item.purchase_total_aed)) * 100
+              : 0;
 
-                        const certificatePercent =
-                          Number(item.purchase_total_aed) > 0
-                            ? (certificateFeeAed / Number(item.purchase_total_aed)) * 100
-                            : 0;
+          const currentValueAed =
+            Number(item.weight_grams) * currentGramPriceAed;
 
-                        const currentValueAed =
-                          Number(item.weight_grams) * currentGramPriceAed;
+          const profitAed =
+            currentValueAed - Number(item.purchase_total_aed);
 
-                        const profitAed =
-                          currentValueAed - Number(item.purchase_total_aed);
+          const profitPercent =
+            Number(item.purchase_total_aed) > 0
+              ? (profitAed / Number(item.purchase_total_aed)) * 100
+              : 0;
 
-                        const profitPercent =
-                          Number(item.purchase_total_aed) > 0
-                            ? (profitAed / Number(item.purchase_total_aed)) * 100
-                            : 0;
-
-                        return (
-                          <tr key={item.id} className="border-b border-gray-800">
-                            <td className="p-3">{item.serialNumber}</td>
-
-                            <td className="p-3">
-                              {new Date(item.purchase_date).toLocaleDateString("en-GB")}
-                            </td>
-
-                            <td className="p-3">
-                              {formatWeight(item.weight_label, Number(item.weight_grams))}
-                            </td>
-
-                            <td className="p-3">{item.brand}</td>
-
-                            <td className="p-3">{item.shop}</td>
-
-                            <td className="p-3">{item.item_serial_number}</td>
-
-                            <td className="p-3">
-                              {formatAed(Number(item.purchase_price_per_gram_aed))}
-                            </td>
-
-                            <td className="p-3">
-                              {formatUsd(purchaseOuncePriceUsd)}
-                            </td>
-
-                            <td
-                              className={`p-3 ${
-                                certificateFeeAed >= 0
-                                  ? "text-yellow-300"
-                                  : "text-red-400"
-                              }`}
-                            >
-                              {formatSignedAed(certificateFeeAed)}
-                            </td>
-
-                            <td
-                              className={`p-3 ${
-                                certificatePercent >= 0
-                                  ? "text-yellow-300"
-                                  : "text-red-400"
-                              }`}
-                            >
-                              {certificatePercent > 0
-                                ? "+"
-                                : certificatePercent < 0
-                                ? "-"
-                                : ""}
-                              {formatPercent(Math.abs(certificatePercent))}
-                            </td>
-
-                            <td className="p-3">
-                              {formatAed(Number(item.purchase_total_aed))}
-                            </td>
-
-                            <td className="p-3">{formatAed(currentValueAed)}</td>
-
-                            <td
-                              className={`p-3 font-medium ${
-                                profitAed >= 0 ? "text-green-400" : "text-red-400"
-                              }`}
-                            >
-                              {formatSignedAed(profitAed)}
-                            </td>
-
-                            <td
-                              className={`p-3 font-medium ${
-                                profitPercent >= 0
-                                  ? "text-green-400"
-                                  : "text-red-400"
-                              }`}
-                            >
-                              {profitPercent > 0
-                                ? "+"
-                                : profitPercent < 0
-                                ? "-"
-                                : ""}
-                              {formatPercent(Math.abs(profitPercent))}
-                            </td>
-
-                            <td className="p-3">
-                              <div className="flex gap-2 justify-end">
-                                <button
-                                  onClick={() => startEditing(item)}
-                                  className="rounded-lg bg-yellow-500 px-3 py-1 text-black hover:bg-yellow-400"
-                                >
-                                  تعديل
-                                </button>
-
-                                <button
-                                  onClick={() => deleteHolding(item.id)}
-                                  className="rounded-lg bg-red-600 px-3 py-1 hover:bg-red-700"
-                                >
-                                  حذف
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+          return (
+            <div
+              key={item.id}
+              className="rounded-2xl border border-gray-800 bg-black p-4 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm text-gray-400">رقم السبيكة</p>
+                  <p className="text-lg font-semibold">{item.serialNumber}</p>
                 </div>
-              )}
-            </section>
+
+                <div className="text-left">
+                  <p className="text-sm text-gray-400">التاريخ</p>
+                  <p className="text-sm font-medium">
+                    {formatDisplayDate(item.purchase_date)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">الوزن</p>
+                  <p className="mt-1 font-medium">
+                    {formatWeight(item.weight_label, Number(item.weight_grams))}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">البراند</p>
+                  <p className="mt-1 font-medium">{item.brand}</p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">المحل</p>
+                  <p className="mt-1 font-medium">{item.shop}</p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">السيريال نمبر</p>
+                  <p className="mt-1 font-medium break-all">
+                    {item.item_serial_number}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">سعر الغرام وقت الشراء</p>
+                  <p className="mt-1 font-medium">
+                    {formatAed(Number(item.purchase_price_per_gram_aed))}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">سعر الأونصة وقت الشراء</p>
+                  <p className="mt-1 font-medium">
+                    {formatUsd(purchaseOuncePriceUsd)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">سعر السيرتيفيكيت</p>
+                  <p
+                    className={`mt-1 font-medium ${
+                      certificateFeeAed >= 0 ? "text-yellow-300" : "text-red-400"
+                    }`}
+                  >
+                    {formatSignedAed(certificateFeeAed)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">نسبة السيرتيفيكيت</p>
+                  <p
+                    className={`mt-1 font-medium ${
+                      certificatePercent >= 0
+                        ? "text-yellow-300"
+                        : "text-red-400"
+                    }`}
+                  >
+                    {certificatePercent > 0
+                      ? "+"
+                      : certificatePercent < 0
+                      ? "-"
+                      : ""}
+                    {formatPercent(Math.abs(certificatePercent))}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">تكلفة الشراء</p>
+                  <p className="mt-1 font-medium">
+                    {formatAed(Number(item.purchase_total_aed))}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-gray-400">القيمة الحالية</p>
+                  <p className="mt-1 font-medium">
+                    {formatAed(currentValueAed)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-sm text-gray-400">الربح / الخسارة</p>
+                  <p
+                    className={`mt-1 text-base font-semibold ${
+                      profitAed >= 0 ? "text-green-400" : "text-red-400"
+                    }`}
+                  >
+                    {formatSignedAed(profitAed)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-gray-800 p-3">
+                  <p className="text-sm text-gray-400">نسبة الربح</p>
+                  <p
+                    className={`mt-1 text-base font-semibold ${
+                      profitPercent >= 0 ? "text-green-400" : "text-red-400"
+                    }`}
+                  >
+                    {profitPercent > 0 ? "+" : profitPercent < 0 ? "-" : ""}
+                    {formatPercent(Math.abs(profitPercent))}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => startEditing(item)}
+                  className="flex-1 rounded-xl bg-yellow-500 px-4 py-2 text-black font-medium hover:bg-yellow-400"
+                >
+                  تعديل
+                </button>
+
+                <button
+                  onClick={() => deleteHolding(item.id)}
+                  className="flex-1 rounded-xl bg-red-600 px-4 py-2 font-medium hover:bg-red-700"
+                >
+                  حذف
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden lg:block overflow-x-auto">
+        <table className="w-full text-right border-collapse min-w-[1700px]">
+          <thead>
+            <tr className="border-b border-gray-800 text-gray-400">
+              <th className="p-3">رقم السبيكة</th>
+              <th className="p-3">التاريخ</th>
+              <th className="p-3">الوزن</th>
+              <th className="p-3">البراند</th>
+              <th className="p-3">المحل</th>
+              <th className="p-3">السيريال نمبر</th>
+              <th className="p-3">سعر الغرام وقت الشراء</th>
+              <th className="p-3">سعر الأونصة وقت الشراء بالدولار</th>
+              <th className="p-3">سعر السيرتيفيكيت</th>
+              <th className="p-3">نسبة السيرتيفيكيت</th>
+              <th className="p-3">تكلفة الشراء</th>
+              <th className="p-3">القيمة الحالية</th>
+              <th className="p-3">الربح / الخسارة</th>
+              <th className="p-3">نسبة الربح</th>
+              <th className="p-3">إجراء</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {displayHoldings.map((item) => {
+              const pureGoldValueAtPurchase =
+                Number(item.weight_grams) *
+                Number(item.purchase_price_per_gram_aed);
+
+              const purchaseOuncePriceUsd =
+                (Number(item.purchase_price_per_gram_aed) * OUNCE_GRAMS) /
+                USD_AED_RATE;
+
+              const certificateFeeAed =
+                Number(item.purchase_total_aed) - pureGoldValueAtPurchase;
+
+              const certificatePercent =
+                Number(item.purchase_total_aed) > 0
+                  ? (certificateFeeAed / Number(item.purchase_total_aed)) * 100
+                  : 0;
+
+              const currentValueAed =
+                Number(item.weight_grams) * currentGramPriceAed;
+
+              const profitAed =
+                currentValueAed - Number(item.purchase_total_aed);
+
+              const profitPercent =
+                Number(item.purchase_total_aed) > 0
+                  ? (profitAed / Number(item.purchase_total_aed)) * 100
+                  : 0;
+
+              return (
+                <tr key={item.id} className="border-b border-gray-800">
+                  <td className="p-3">{item.serialNumber}</td>
+
+                  <td className="p-3">
+                    {formatDisplayDate(item.purchase_date)}
+                  </td>
+
+                  <td className="p-3">
+                    {formatWeight(item.weight_label, Number(item.weight_grams))}
+                  </td>
+
+                  <td className="p-3">{item.brand}</td>
+
+                  <td className="p-3">{item.shop}</td>
+
+                  <td className="p-3">{item.item_serial_number}</td>
+
+                  <td className="p-3">
+                    {formatAed(Number(item.purchase_price_per_gram_aed))}
+                  </td>
+
+                  <td className="p-3">
+                    {formatUsd(purchaseOuncePriceUsd)}
+                  </td>
+
+                  <td
+                    className={`p-3 ${
+                      certificateFeeAed >= 0 ? "text-yellow-300" : "text-red-400"
+                    }`}
+                  >
+                    {formatSignedAed(certificateFeeAed)}
+                  </td>
+
+                  <td
+                    className={`p-3 ${
+                      certificatePercent >= 0
+                        ? "text-yellow-300"
+                        : "text-red-400"
+                    }`}
+                  >
+                    {certificatePercent > 0
+                      ? "+"
+                      : certificatePercent < 0
+                      ? "-"
+                      : ""}
+                    {formatPercent(Math.abs(certificatePercent))}
+                  </td>
+
+                  <td className="p-3">
+                    {formatAed(Number(item.purchase_total_aed))}
+                  </td>
+
+                  <td className="p-3">{formatAed(currentValueAed)}</td>
+
+                  <td
+                    className={`p-3 font-medium ${
+                      profitAed >= 0 ? "text-green-400" : "text-red-400"
+                    }`}
+                  >
+                    {formatSignedAed(profitAed)}
+                  </td>
+
+                  <td
+                    className={`p-3 font-medium ${
+                      profitPercent >= 0 ? "text-green-400" : "text-red-400"
+                    }`}
+                  >
+                    {profitPercent > 0 ? "+" : profitPercent < 0 ? "-" : ""}
+                    {formatPercent(Math.abs(profitPercent))}
+                  </td>
+
+                  <td className="p-3">
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={() => startEditing(item)}
+                        className="rounded-lg bg-yellow-500 px-3 py-1 text-black hover:bg-yellow-400"
+                      >
+                        تعديل
+                      </button>
+
+                      <button
+                        onClick={() => deleteHolding(item.id)}
+                        className="rounded-lg bg-red-600 px-3 py-1 hover:bg-red-700"
+                      >
+                        حذف
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )}
+</section>
           </>
         )}
       </div>
