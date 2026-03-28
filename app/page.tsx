@@ -82,9 +82,107 @@ function formatDateTimeFromIso(dateString: string) {
   });
 }
 
+function SkeletonCard() {
+  return (
+    <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 animate-pulse">
+      <div className="mb-3 h-3 w-24 rounded bg-gray-700" />
+      <div className="h-6 w-32 rounded bg-gray-600" />
+    </div>
+  );
+}
+
+function SkeletonStats() {
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
+      {Array.from({ length: 7 }).map((_, index) => (
+        <SkeletonCard key={index} />
+      ))}
+    </div>
+  );
+}
+
+function SkeletonPriceSection() {
+  return (
+    <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 mb-8 animate-pulse">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-end">
+        <div className="rounded-xl bg-black border border-gray-700 p-4">
+          <div className="mb-3 h-3 w-28 rounded bg-gray-700" />
+          <div className="h-8 w-40 rounded bg-gray-600" />
+          <div className="mt-4 space-y-2">
+            <div className="h-3 w-32 rounded bg-gray-700" />
+            <div className="h-3 w-48 rounded bg-gray-700" />
+            <div className="h-3 w-36 rounded bg-gray-700" />
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 h-3 w-40 rounded bg-gray-700" />
+          <div className="h-12 w-full rounded-xl bg-black border border-gray-700" />
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="h-12 flex-1 rounded-xl bg-gray-700" />
+          <div className="h-12 flex-1 rounded-xl bg-gray-800" />
+          <div className="h-12 flex-1 rounded-xl bg-gray-800" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SkeletonFormSection() {
+  return (
+    <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 mb-8 animate-pulse">
+      <div className="mb-4 h-6 w-32 rounded bg-gray-700" />
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-4">
+        {Array.from({ length: 7 }).map((_, index) => (
+          <div key={index} className="h-12 rounded-xl bg-black border border-gray-700" />
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-col sm:flex-row gap-3">
+        <div className="h-10 w-32 rounded-xl bg-gray-700" />
+        <div className="h-10 w-24 rounded-xl bg-gray-800" />
+      </div>
+    </section>
+  );
+}
+
+function SkeletonHoldingsSection() {
+  return (
+    <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 animate-pulse">
+      <div className="mb-4 h-6 w-24 rounded bg-gray-700" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div
+            key={index}
+            className="rounded-2xl border border-gray-800 bg-black p-4 space-y-4"
+          >
+            <div className="h-4 w-32 rounded bg-gray-700" />
+            <div className="grid grid-cols-2 gap-3">
+              {Array.from({ length: 6 }).map((_, innerIndex) => (
+                <div
+                  key={innerIndex}
+                  className="h-16 rounded-xl border border-gray-800 bg-gray-900"
+                />
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <div className="h-10 flex-1 rounded-xl bg-gray-700" />
+              <div className="h-10 flex-1 rounded-xl bg-gray-800" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+
 export default function HomePage() {
   const [savedGoldPrice, setSavedGoldPrice] = useState<number>(0);
   const [goldPriceInput, setGoldPriceInput] = useState("");
+  const [savedOuncePriceUsd, setSavedOuncePriceUsd] = useState<number>(0);
   const [user, setUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
@@ -112,6 +210,7 @@ const [sourceLastUpdateTime, setSourceLastUpdateTime] = useState<string | null>(
   const [isSavingHolding, setIsSavingHolding] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  const [showToast, setShowToast] = useState(false);
 
   
 
@@ -166,13 +265,30 @@ useEffect(() => {
   loadInitialData(user);
 }, [user, isAuthLoading]);
 
+useEffect(() => {
+  if (successMessage) {
+    setShowToast(true);
+
+    const timer = setTimeout(() => {
+      setShowToast(false);
+      setSuccessMessage("");
+    }, 2500);
+
+    return () => clearTimeout(timer);
+  }
+}, [successMessage]);
+
 async function loadInitialData(currentUser: User | null) {
-  setIsLoading(true);
+  if (holdings.length === 0 && !isFetchingGoldPrice && !isSavingPrice) {
+    setIsLoading(true);
+  }
+
   setErrorMessage("");
 
   if (!currentUser) {
     setHoldings([]);
     setSavedGoldPrice(0);
+    setSavedOuncePriceUsd(0);
     setGoldPriceInput("");
     setLastPriceUpdateSource(null);
     setLastPriceUpdatedAt(null);
@@ -207,8 +323,14 @@ async function loadInitialData(currentUser: User | null) {
     setHoldings((holdingsData as Holding[]) ?? []);
 
     const currentGoldPrice = Number(settingsData?.current_gold_price_aed ?? 0);
+    const currentOuncePrice = Number(settingsData?.current_ounce_price_usd ?? 0);
+
     setSavedGoldPrice(currentGoldPrice);
-    setGoldPriceInput(currentGoldPrice > 0 ? String(currentGoldPrice) : "");
+    setSavedOuncePriceUsd(currentOuncePrice);
+
+    if (!goldPriceInput) {
+      setGoldPriceInput(currentGoldPrice > 0 ? String(currentGoldPrice) : "");
+    }
 
     const sourceValue = settingsData?.last_update_source;
     const normalizedSource =
@@ -233,10 +355,7 @@ async function loadInitialData(currentUser: User | null) {
 
 
   const currentGramPriceAed = savedGoldPrice;
-  const currentOuncePriceUsd =
-    currentGramPriceAed > 0
-      ? (currentGramPriceAed * OUNCE_GRAMS) / USD_AED_RATE
-      : 0;
+  const currentOuncePriceUsd = savedOuncePriceUsd;
 
   const totalWeightGrams = useMemo(
     () => holdings.reduce((sum, item) => sum + Number(item.weight_grams), 0),
@@ -257,7 +376,11 @@ async function loadInitialData(currentUser: User | null) {
       ? (totalProfitAed / totalPurchaseCostAed) * 100
       : 0;
 
+      
+
   const displayHoldings: DisplayHolding[] = useMemo(() => {
+    
+
     const sortedAscending = [...holdings].sort((a, b) => {
       const dateDiff =
         new Date(a.purchase_date).getTime() - new Date(b.purchase_date).getTime();
@@ -317,6 +440,7 @@ async function loadInitialData(currentUser: User | null) {
       .from("settings")
       .update({
         current_gold_price_aed: parsed,
+        current_ounce_price_usd: null,
         last_update_source: "manual",
         last_updated_at: nowIso,
         source_last_update_date: null,
@@ -358,7 +482,11 @@ async function syncGoldPriceWithSource() {
 
     const data = await res.json();
 
-    if (!data.success || typeof data.price_aed !== "number") {
+    if (
+      !data.success ||
+      typeof data.price_aed !== "number" ||
+      typeof data.ounce_price_usd !== "number"
+    ) {
       throw new Error("لم يتم العثور على سعر صحيح.");
     }
 
@@ -368,10 +496,11 @@ async function syncGoldPriceWithSource() {
       .from("settings")
       .update({
         current_gold_price_aed: data.price_aed,
+        current_ounce_price_usd: data.ounce_price_usd,
         last_update_source: "auto",
         last_updated_at: nowIso,
-        source_last_update_date: data.last_update_date ?? null,
-        source_last_update_time: data.last_update ?? null,
+        source_last_update_date: null,
+        source_last_update_time: null,
       })
       .eq("id", 1);
 
@@ -379,14 +508,7 @@ async function syncGoldPriceWithSource() {
 
     await loadInitialData(user);
 
-    const updateDetails =
-      data.last_update_date && data.last_update
-        ? ` (${data.last_update_date} - ${data.last_update})`
-        : data.last_update
-        ? ` (${data.last_update})`
-        : "";
-
-    setSuccessMessage(`تمت مزامنة السعر مع المصدر الخارجي بنجاح${updateDetails}.`);
+    setSuccessMessage("تمت مزامنة السعر مع المصدر الخارجي بنجاح.");
   } catch (error) {
     console.error(error);
     setErrorMessage("صار خطأ أثناء مزامنة سعر الذهب مع المصدر الخارجي.");
@@ -410,6 +532,7 @@ async function handleLogout() {
   resetForm();
   setHoldings([]);
   setSavedGoldPrice(0);
+  setSavedOuncePriceUsd(0);
   setGoldPriceInput("");
   setLastPriceUpdateSource(null);
   setLastPriceUpdatedAt(null);
@@ -613,6 +736,7 @@ async function clearAllData() {
           .from("settings")
           .update({
             current_gold_price_aed: 0,
+            current_ounce_price_usd: null,
             last_update_source: null,
             last_updated_at: null,
             source_last_update_date: null,
@@ -650,6 +774,21 @@ const lastUpdateDisplay =
     ? formatDateTimeFromIso(lastPriceUpdatedAt)
     : "---";
 
+const calculatedOuncePriceUsd =
+  currentGramPriceAed > 0
+    ? (currentGramPriceAed * OUNCE_GRAMS) / USD_AED_RATE
+    : 0;
+
+const displayOuncePriceUsd =
+  lastPriceUpdateSource === "auto" && currentOuncePriceUsd > 0
+    ? currentOuncePriceUsd
+    : calculatedOuncePriceUsd;
+
+const ouncePriceLabel =
+  lastPriceUpdateSource === "auto" && currentOuncePriceUsd > 0
+    ? "من المصدر"
+    : "محسوب من السعر اليدوي";
+    
 return (
     <main className="min-h-screen bg-black text-white p-4 sm:p-6">
       <div className="max-w-[1600px] mx-auto">
@@ -658,7 +797,7 @@ return (
 {!user ? (
   <AuthForm />
 ) : (
-  <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-gray-800 bg-gray-900 p-4 sm:flex-row sm:items-center sm:justify-between">
+  <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-gray-800 bg-gradient-to-r from-gray-900 to-gray-800 p-4 sm:flex-row sm:items-center sm:justify-between">
     <div>
       <p className="text-sm text-gray-400">مسجل الدخول كـ</p>
       <p className="font-medium break-all">{user.email}</p>
@@ -666,7 +805,7 @@ return (
 
     <button
       onClick={handleLogout}
-      className="rounded-xl border border-gray-600 px-4 py-3 font-medium"
+      className="rounded-xl border border-gray-600 px-4 py-3 font-medium hover:bg-gray-800"
     >
       تسجيل الخروج
     </button>
@@ -679,36 +818,44 @@ return (
           </div>
         )}
 
-        {successMessage && (
-  <div className="mb-6 rounded-xl border border-green-700 bg-green-950 p-4 text-green-200">
-    {successMessage}
-  </div>
-)}
+       
 
-        {isAuthLoading || isLoading ? (
-  <div className="rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center text-gray-300">
-    جاري تحميل البيانات...
-  </div>
+        {isAuthLoading ? (
+  <>
+    <SkeletonPriceSection />
+    <SkeletonStats />
+    <SkeletonFormSection />
+    <SkeletonHoldingsSection />
+  </>
 ) : !user ? (
   <div className="rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center text-gray-300">
     سجّل الدخول للمتابعة.
   </div>
 ) : (
-  <>
+  <div className="animate-fade-in">
             <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 mb-8">
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-end">
 
                 <div>
   <p className="text-sm text-gray-400 mb-2">السعر الحالي المعتمد</p>
-  <div className="rounded-xl bg-black border border-gray-700 p-3 text-white">
-    <div className="text-xl font-semibold">
+  <div className="rounded-xl bg-black border border-gray-700 p-4 shadow-lg">
+    <div className="text-4xl font-extrabold tracking-tight">
       {savedGoldPrice > 0 ? formatAed(savedGoldPrice) : "لا يوجد سعر محفوظ بعد"}
     </div>
 
-    <div className="mt-3 space-y-1 text-sm text-gray-400">
-      <p>نوع آخر تحديث: {lastUpdateSourceLabel}</p>
-      <p>آخر تحديث: {lastUpdateDisplay}</p>
-    </div>
+    <div className="mt-4 space-y-1.5 text-sm">
+  <p className="text-gray-400">نوع آخر تحديث: <span className="text-white">{lastUpdateSourceLabel}</span></p>
+  <p className="text-gray-400">آخر تحديث: <span className="text-white">{lastUpdateDisplay}</span></p>
+  <p className="text-gray-400">
+  سعر الأونصة بالدولار:{" "}
+  <span className="text-yellow-300">
+    {displayOuncePriceUsd > 0 ? formatUsd(displayOuncePriceUsd) : "---"}
+  </span>
+</p>
+<p className="text-gray-500 text-xs">
+  {displayOuncePriceUsd > 0 ? ouncePriceLabel : ""}
+</p>
+</div>
   </div>
 </div>
 
@@ -734,7 +881,7 @@ return (
   <button
     onClick={saveCurrentGoldPrice}
     disabled={isSavingPrice || isFetchingGoldPrice}
-    className="rounded-xl bg-white text-black px-4 py-3 font-medium disabled:opacity-50"
+    className="rounded-xl bg-white text-black px-4 py-3 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
   >
     {isSavingPrice ? "جاري الحفظ..." : "حفظ السعر يدويًا"}
   </button>
@@ -742,8 +889,7 @@ return (
   <button
     onClick={syncGoldPriceWithSource}
     disabled={isFetchingGoldPrice || isSavingPrice}
-    className="rounded-xl border border-yellow-600 px-4 py-3 font-medium text-yellow-300 disabled:opacity-50"
-  >
+className="rounded-xl bg-yellow-500 text-black px-4 py-3 font-medium hover:bg-yellow-400 disabled:opacity-50 disabled:cursor-not-allowed"  >
     {isFetchingGoldPrice ? "جاري المزامنة..." : "مزامنة مع السعر العالمي"}
   </button>
 
@@ -758,49 +904,39 @@ return (
             </section>
 
             <section className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-4 mb-8">
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
-                <p className="text-sm text-gray-400">سعر الغرام الحالي</p>
-                <p className="text-2xl font-semibold mt-2">
-                  {formatAed(currentGramPriceAed)}
-                </p>
-              </div>
+              
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
-                <p className="text-sm text-gray-400">سعر الأونصة الحالي بالدولار</p>
-                <p className="text-2xl font-semibold mt-2">
-                  {formatUsd(currentOuncePriceUsd)}
-                </p>
-              </div>
+              
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">إجمالي الوزن</p>
                 <p className="text-2xl font-semibold mt-2">
                   {formatNumber(totalWeightGrams, 3)} g
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">إجمالي التكلفة</p>
                 <p className="text-2xl font-semibold mt-2">
                   {formatAed(totalPurchaseCostAed)}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 md:col-span-2 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">القيمة الحالية</p>
                 <p className="text-2xl font-semibold mt-2">
                   {formatAed(totalCurrentValueAed)}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">القيمة الحالية بالدولار</p>
                 <p className="text-2xl font-semibold mt-2">
                   {formatUsd(totalCurrentValueUsd)}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">الربح / الخسارة</p>
                 <p
                   className={`text-2xl font-semibold mt-2 ${
@@ -811,7 +947,7 @@ return (
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">الربح / الخسارة بالدولار</p>
                 <p
                   className={`text-2xl font-semibold mt-2 ${
@@ -823,7 +959,7 @@ return (
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
+              <div className="rounded-2xl border border-gray-800 bg-gray-900 p-4 transition hover:border-gray-600 hover:shadow-lg">
                 <p className="text-sm text-gray-400">نسبة الربح</p>
                 <p
                   className={`text-2xl font-semibold mt-2 ${
@@ -921,7 +1057,7 @@ return (
                 <button
                   onClick={addOrUpdateHolding}
                   disabled={isSavingHolding}
-                  className="rounded-xl bg-white text-black px-4 py-2 font-medium disabled:opacity-50"
+                  className="rounded-xl bg-white text-black px-4 py-2 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSavingHolding
                     ? "جاري الحفظ..."
@@ -941,12 +1077,14 @@ return (
               </div>
             </section>
 
-            <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4">
-  <h2 className="text-xl font-semibold mb-4">السبايك</h2>
+<section className="rounded-2xl border border-gray-800 bg-gray-900 p-4">  <h2 className="text-xl font-semibold mb-4">السبايك</h2>
 
   {displayHoldings.length === 0 ? (
-    <p className="text-gray-400">لا توجد سبايك مضافة بعد.</p>
-  ) : (
+<p className="text-gray-400 text-center py-16 text-lg">
+  لا توجد سبايك مضافة بعد 👇<br />
+  ابدأ بإضافة أول سبيكة
+</p> 
+ ) : (
     <>
       {/* Mobile Cards */}
       <div className="grid grid-cols-1 gap-4 lg:hidden">
@@ -980,7 +1118,7 @@ return (
           return (
             <div
               key={item.id}
-              className="rounded-2xl border border-gray-800 bg-black p-4 space-y-4"
+              className="rounded-2xl border border-gray-800 bg-black p-4 space-y-4 transition hover:border-gray-600 hover:shadow-lg"
             >
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1036,32 +1174,17 @@ return (
                 </div>
 
                 <div className="rounded-xl border border-gray-800 p-3">
-                  <p className="text-gray-400">سعر السيرتيفيكيت</p>
-                  <p
-                    className={`mt-1 font-medium ${
-                      certificateFeeAed >= 0 ? "text-yellow-300" : "text-red-400"
-                    }`}
-                  >
-                    {formatSignedAed(certificateFeeAed)}
-                  </p>
-                </div>
+  <p className="text-gray-400">سعر السيرتيفيكيت</p>
+  <p className="mt-1 font-medium">
+    {formatAed(Math.abs(certificateFeeAed))}
+  </p>
+</div>
 
                 <div className="rounded-xl border border-gray-800 p-3">
                   <p className="text-gray-400">نسبة السيرتيفيكيت</p>
-                  <p
-                    className={`mt-1 font-medium ${
-                      certificatePercent >= 0
-                        ? "text-yellow-300"
-                        : "text-red-400"
-                    }`}
-                  >
-                    {certificatePercent > 0
-                      ? "+"
-                      : certificatePercent < 0
-                      ? "-"
-                      : ""}
-                    {formatPercent(Math.abs(certificatePercent))}
-                  </p>
+                  <p className="mt-1 font-medium">
+  {formatPercent(Math.abs(certificatePercent))}
+</p>
                 </div>
 
                 <div className="rounded-xl border border-gray-800 p-3">
@@ -1072,24 +1195,34 @@ return (
                 </div>
 
                 <div className="rounded-xl border border-gray-800 p-3">
-                  <p className="text-gray-400">القيمة الحالية</p>
-                  <p className="mt-1 font-medium">
-                    {formatAed(currentValueAed)}
-                  </p>
-                </div>
+  <p className="text-gray-400">القيمة الحالية</p>
+  <p
+    className={`mt-1 font-medium whitespace-nowrap ${
+      currentValueAed >= Number(item.purchase_total_aed)
+        ? "text-green-400"
+        : "text-red-400"
+    }`}
+  >
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <span>{currentValueAed >= Number(item.purchase_total_aed) ? "⬆️" : "⬇️"}</span>
+      <span>{formatAed(currentValueAed)}</span>
+    </span>
+  </p>
+</div>
+
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-gray-800 p-3">
-                  <p className="text-sm text-gray-400">الربح / الخسارة</p>
-                  <p
-                    className={`mt-1 text-base font-semibold ${
-                      profitAed >= 0 ? "text-green-400" : "text-red-400"
-                    }`}
-                  >
-                    {formatSignedAed(profitAed)}
-                  </p>
-                </div>
+  <p className="text-sm text-gray-400">الربح / الخسارة</p>
+  <p
+    className={`mt-1 text-base font-semibold whitespace-nowrap ${
+      profitAed >= 0 ? "text-green-400" : "text-red-400"
+    }`}
+  >
+    {formatSignedAed(profitAed)}
+  </p>
+</div>
 
                 <div className="rounded-xl border border-gray-800 p-3">
                   <p className="text-sm text-gray-400">نسبة الربح</p>
@@ -1107,14 +1240,14 @@ return (
               <div className="flex gap-2">
                 <button
                   onClick={() => startEditing(item)}
-                  className="flex-1 rounded-xl bg-yellow-500 px-4 py-2 text-black font-medium hover:bg-yellow-400"
+                  className="flex-1 rounded-xl bg-yellow-500 px-4 py-2 text-black font-medium hover:bg-yellow-400 whitespace-nowrap"
                 >
                   تعديل
                 </button>
 
                 <button
                   onClick={() => deleteHolding(item.id)}
-                  className="flex-1 rounded-xl bg-red-600 px-4 py-2 font-medium hover:bg-red-700"
+                  className="flex-1 rounded-xl bg-red-600 px-4 py-2 font-medium hover:bg-red-700 whitespace-nowrap"
                 >
                   حذف
                 </button>
@@ -1125,8 +1258,8 @@ return (
       </div>
 
       {/* Desktop Table */}
-      <div className="hidden lg:block overflow-x-auto">
-        <table className="w-full text-right border-collapse min-w-[1700px]">
+      <div className="hidden lg:block overflow-x-auto rounded-xl border border-gray-800">
+        <table className="w-full text-right border-collapse min-w-[1750px]">
           <thead>
             <tr className="border-b border-gray-800 text-gray-400">
               <th className="p-3">رقم السبيكة</th>
@@ -1177,62 +1310,58 @@ return (
                   : 0;
 
               return (
-                <tr key={item.id} className="border-b border-gray-800">
-                  <td className="p-3">{item.serialNumber}</td>
+                <tr key={item.id} className="border-b border-gray-800 transition hover:bg-gray-900/60">
+                  <td className="p-3 whitespace-nowrap">{item.serialNumber}</td>
 
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
                     {formatDisplayDate(item.purchase_date)}
                   </td>
 
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
                     {formatWeight(item.weight_label, Number(item.weight_grams))}
                   </td>
 
-                  <td className="p-3">{item.brand}</td>
+                  <td className="p-3 whitespace-nowrap">{item.brand}</td>
 
-                  <td className="p-3">{item.shop}</td>
+                  <td className="p-3 whitespace-nowrap">{item.shop}</td>
 
-                  <td className="p-3">{item.item_serial_number}</td>
+                  <td className="p-3 whitespace-nowrap">{item.item_serial_number}</td>
 
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
                     {formatAed(Number(item.purchase_price_per_gram_aed))}
                   </td>
 
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
                     {formatUsd(purchaseOuncePriceUsd)}
                   </td>
 
-                  <td
-                    className={`p-3 ${
-                      certificateFeeAed >= 0 ? "text-yellow-300" : "text-red-400"
-                    }`}
-                  >
-                    {formatSignedAed(certificateFeeAed)}
-                  </td>
+                  <td className="p-3 text-white whitespace-nowrap">
+  {formatAed(Math.abs(certificateFeeAed))}
+</td>
 
-                  <td
-                    className={`p-3 ${
-                      certificatePercent >= 0
-                        ? "text-yellow-300"
-                        : "text-red-400"
-                    }`}
-                  >
-                    {certificatePercent > 0
-                      ? "+"
-                      : certificatePercent < 0
-                      ? "-"
-                      : ""}
-                    {formatPercent(Math.abs(certificatePercent))}
-                  </td>
+                  <td className="p-3 text-white whitespace-nowrap">
+  {formatPercent(Math.abs(certificatePercent))}
+</td>
 
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
                     {formatAed(Number(item.purchase_total_aed))}
                   </td>
 
-                  <td className="p-3">{formatAed(currentValueAed)}</td>
+                  <td
+  className={`p-3 font-medium whitespace-nowrap ${
+    currentValueAed >= Number(item.purchase_total_aed)
+      ? "text-green-400"
+      : "text-red-400"
+  }`}
+>
+  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span>{currentValueAed >= Number(item.purchase_total_aed) ? "⬆️" : "⬇️"}</span>
+    <span>{formatAed(currentValueAed)}</span>
+  </span>
+</td>
 
                   <td
-                    className={`p-3 font-medium ${
+                    className={`p-3 font-medium whitespace-nowrap ${
                       profitAed >= 0 ? "text-green-400" : "text-red-400"
                     }`}
                   >
@@ -1240,7 +1369,7 @@ return (
                   </td>
 
                   <td
-                    className={`p-3 font-medium ${
+                    className={`p-3 font-medium whitespace-nowrap ${
                       profitPercent >= 0 ? "text-green-400" : "text-red-400"
                     }`}
                   >
@@ -1248,8 +1377,8 @@ return (
                     {formatPercent(Math.abs(profitPercent))}
                   </td>
 
-                  <td className="p-3">
-                    <div className="flex gap-2 justify-end">
+                  <td className="p-3 whitespace-nowrap">
+                    <div className="flex items-center gap-2 justify-end">
                       <button
                         onClick={() => startEditing(item)}
                         className="rounded-lg bg-yellow-500 px-3 py-1 text-black hover:bg-yellow-400"
@@ -1274,9 +1403,18 @@ return (
     </>
   )}
 </section>
-          </>
+          </div>
         )}
       </div>
+
+      {showToast && (
+  <div className="fixed bottom-5 right-5 z-50 animate-fade-in">
+    <div className="bg-green-600 text-white px-4 py-3 rounded-xl shadow-lg">
+      {successMessage}
+    </div>
+  </div>
+)}
+
     </main>
   );
 }

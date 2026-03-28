@@ -1,37 +1,67 @@
 import { NextResponse } from "next/server";
-import * as cheerio from "cheerio";
+import { chromium } from "playwright";
 
 export async function GET() {
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+
   try {
-    const res = await fetch("https://uaegoldprices.com/", {
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-      },
-      cache: "no-store",
+    browser = await chromium.launch({
+      headless: true,
     });
 
-    if (!res.ok) {
-      throw new Error(`Source request failed with status ${res.status}`);
-    }
+    const page = await browser.newPage({
+      userAgent: "Mozilla/5.0",
+      viewport: { width: 1440, height: 1200 },
+    });
 
-    const html = await res.text();
-    const $ = cheerio.load(html);
+    await page.goto("https://bestbullion.ae/", {
+      waitUntil: "domcontentloaded",
+      timeout: 60000,
+    });
 
-    const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+    // نستنى الجدول يتعبّى فعليًا بعد تشغيل JavaScript
+    await page.waitForFunction(
+      () => {
+        const text = document.body.innerText.replace(/\s+/g, " ");
+        return (
+          text.includes("GOLD 1 GM") &&
+          text.includes("GOLD 1 OZ") &&
+          /GOLD 1 GM.*?AED\s*[0-9,.]+.*?AED\s*[0-9,.]+/i.test(text) &&
+          /GOLD 1 OZ.*?USD\s*[0-9,.]+.*?USD\s*[0-9,.]+/i.test(text)
+        );
+      },
+      { timeout: 30000 }
+    );
 
-    // نلتقط النص بعد "سعر جرام الذهب عيار 24"
-    const priceMatch = bodyText.match(/سعر جرام الذهب عيار 24\s*([0-9.,]+)/);
-    const timeMatch = bodyText.match(/الساعة\s*([0-9]{1,2}:[0-9]{2})/);
-    const dateMatch = bodyText.match(/آخر تحديث:\s*\(([0-9/]+)\)/);
+    const bodyText = await page.locator("body").innerText();
+    const normalized = bodyText.replace(/\s+/g, " ").trim();
 
-    const rawPrice = priceMatch?.[1]?.replace(/,/g, "") ?? null;
-    const price_aed = rawPrice ? Number(rawPrice) : null;
+    const gold1gmMatch = normalized.match(
+      /GOLD 1 GM.*?24 Carat Gold.*?AED\s*([0-9,]+(?:\.[0-9]+)?).*?AED\s*([0-9,]+(?:\.[0-9]+)?)/i
+    );
+
+    const gold1ozMatch = normalized.match(
+      /GOLD 1 OZ.*?International Spot.*?USD\s*([0-9,]+(?:\.[0-9]+)?).*?USD\s*([0-9,]+(?:\.[0-9]+)?)/i
+    );
+
+    const price_aed = gold1gmMatch?.[1]
+      ? Number(gold1gmMatch[1].replace(/,/g, ""))
+      : null;
+
+    const ounce_price_usd = gold1ozMatch?.[1]
+      ? Number(gold1ozMatch[1].replace(/,/g, ""))
+      : null;
+
+    const ounce_ask_usd = gold1ozMatch?.[2]
+      ? Number(gold1ozMatch[2].replace(/,/g, ""))
+      : null;
 
     return NextResponse.json({
       success: true,
       price_aed: Number.isFinite(price_aed) ? price_aed : null,
-      last_update: timeMatch?.[1] ?? null,
-      last_update_date: dateMatch?.[1] ?? null,
+      ounce_price_usd: Number.isFinite(ounce_price_usd) ? ounce_price_usd : null,
+      ounce_ask_usd: Number.isFinite(ounce_ask_usd) ? ounce_ask_usd : null,
+      source_mode: "bestbullion_rendered_dom",
     });
   } catch (error) {
     console.error("gold-price route error:", error);
@@ -39,9 +69,14 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to fetch gold price",
+        error:
+          error instanceof Error ? error.message : "Failed to fetch gold price",
       },
       { status: 500 }
     );
+  } finally {
+    if (browser) {
+      await browser.close();
+    }
   }
 }
