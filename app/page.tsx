@@ -76,6 +76,12 @@ function formatDisplayDate(dateString: string) {
   return new Date(dateString).toLocaleDateString("en-GB");
 }
 
+function formatDateTimeFromIso(dateString: string) {
+  return new Date(dateString).toLocaleString("en-GB", {
+    hour12: false,
+  });
+}
+
 export default function HomePage() {
   const [savedGoldPrice, setSavedGoldPrice] = useState<number>(0);
   const [goldPriceInput, setGoldPriceInput] = useState("");
@@ -95,6 +101,14 @@ export default function HomePage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingPrice, setIsSavingPrice] = useState(false);
+const [isFetchingGoldPrice, setIsFetchingGoldPrice] = useState(false);
+const [lastPriceUpdateSource, setLastPriceUpdateSource] = useState<
+  "auto" | "manual" | null
+>(null);
+const [lastPriceUpdatedAt, setLastPriceUpdatedAt] = useState<string | null>(null);
+const [sourceLastUpdateDate, setSourceLastUpdateDate] = useState<string | null>(null);
+const [sourceLastUpdateTime, setSourceLastUpdateTime] = useState<string | null>(null);
+
   const [isSavingHolding, setIsSavingHolding] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -160,6 +174,10 @@ async function loadInitialData(currentUser: User | null) {
     setHoldings([]);
     setSavedGoldPrice(0);
     setGoldPriceInput("");
+    setLastPriceUpdateSource(null);
+    setLastPriceUpdatedAt(null);
+    setSourceLastUpdateDate(null);
+    setSourceLastUpdateTime(null);
     setIsLoading(false);
     return;
   }
@@ -191,6 +209,15 @@ async function loadInitialData(currentUser: User | null) {
     const currentGoldPrice = Number(settingsData?.current_gold_price_aed ?? 0);
     setSavedGoldPrice(currentGoldPrice);
     setGoldPriceInput(currentGoldPrice > 0 ? String(currentGoldPrice) : "");
+
+    const sourceValue = settingsData?.last_update_source;
+    const normalizedSource =
+      sourceValue === "auto" || sourceValue === "manual" ? sourceValue : null;
+
+    setLastPriceUpdateSource(normalizedSource);
+    setLastPriceUpdatedAt(settingsData?.last_updated_at ?? null);
+    setSourceLastUpdateDate(settingsData?.source_last_update_date ?? null);
+    setSourceLastUpdateTime(settingsData?.source_last_update_time ?? null);
   } catch (error: unknown) {
     console.error("Load error:", error);
 
@@ -258,7 +285,7 @@ async function loadInitialData(currentUser: User | null) {
     }));
   }, [holdings]);
 
-  async function saveCurrentGoldPrice() {
+ async function saveCurrentGoldPrice() {
   if (!user) {
     setErrorMessage("يجب تسجيل الدخول أولًا.");
     setSuccessMessage("");
@@ -284,15 +311,23 @@ async function loadInitialData(currentUser: User | null) {
   setSuccessMessage("");
 
   try {
+    const nowIso = new Date().toISOString();
+
     const { error } = await supabase
       .from("settings")
-      .update({ current_gold_price_aed: parsed })
+      .update({
+        current_gold_price_aed: parsed,
+        last_update_source: "manual",
+        last_updated_at: nowIso,
+        source_last_update_date: null,
+        source_last_update_time: null,
+      })
       .eq("id", 1);
 
     if (error) throw error;
 
-    setSavedGoldPrice(parsed);
-    setSuccessMessage("تم حفظ سعر الغرام الحالي بنجاح.");
+    await loadInitialData(user);
+    setSuccessMessage("تم حفظ السعر يدويًا بنجاح.");
   } catch (error) {
     console.error(error);
     setErrorMessage("صار خطأ أثناء حفظ سعر الغرام الحالي.");
@@ -301,12 +336,70 @@ async function loadInitialData(currentUser: User | null) {
   }
 }
 
+async function syncGoldPriceWithSource() {
+  if (!user) {
+    setErrorMessage("يجب تسجيل الدخول أولًا.");
+    setSuccessMessage("");
+    return;
+  }
+
+  setIsFetchingGoldPrice(true);
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  try {
+    const res = await fetch("/api/gold-price", {
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      throw new Error("فشل الاتصال بمصدر السعر.");
+    }
+
+    const data = await res.json();
+
+    if (!data.success || typeof data.price_aed !== "number") {
+      throw new Error("لم يتم العثور على سعر صحيح.");
+    }
+
+    const nowIso = new Date().toISOString();
+
+    const { error } = await supabase
+      .from("settings")
+      .update({
+        current_gold_price_aed: data.price_aed,
+        last_update_source: "auto",
+        last_updated_at: nowIso,
+        source_last_update_date: data.last_update_date ?? null,
+        source_last_update_time: data.last_update ?? null,
+      })
+      .eq("id", 1);
+
+    if (error) throw error;
+
+    await loadInitialData(user);
+
+    const updateDetails =
+      data.last_update_date && data.last_update
+        ? ` (${data.last_update_date} - ${data.last_update})`
+        : data.last_update
+        ? ` (${data.last_update})`
+        : "";
+
+    setSuccessMessage(`تمت مزامنة السعر مع المصدر الخارجي بنجاح${updateDetails}.`);
+  } catch (error) {
+    console.error(error);
+    setErrorMessage("صار خطأ أثناء مزامنة سعر الذهب مع المصدر الخارجي.");
+  } finally {
+    setIsFetchingGoldPrice(false);
+  }
+}
+
 async function handleLogout() {
   setErrorMessage("");
   setSuccessMessage("");
 
   const { error } = await supabase.auth.signOut();
-
 
   if (error) {
     console.error(error);
@@ -318,6 +411,10 @@ async function handleLogout() {
   setHoldings([]);
   setSavedGoldPrice(0);
   setGoldPriceInput("");
+  setLastPriceUpdateSource(null);
+  setLastPriceUpdatedAt(null);
+  setSourceLastUpdateDate(null);
+  setSourceLastUpdateTime(null);
 }
 
 
@@ -514,7 +611,13 @@ async function clearAllData() {
         supabase.from("holdings").delete().eq("user_id", user.id),
         supabase
           .from("settings")
-          .update({ current_gold_price_aed: 0 })
+          .update({
+            current_gold_price_aed: 0,
+            last_update_source: null,
+            last_updated_at: null,
+            source_last_update_date: null,
+            source_last_update_time: null,
+          })
           .eq("id", 1),
       ]);
 
@@ -531,7 +634,23 @@ async function clearAllData() {
   }
 }
 
-  return (
+  const lastUpdateSourceLabel =
+  lastPriceUpdateSource === "auto"
+    ? "تلقائي"
+    : lastPriceUpdateSource === "manual"
+    ? "يدوي"
+    : "---";
+
+const lastUpdateDisplay =
+  lastPriceUpdateSource === "auto" &&
+  sourceLastUpdateDate &&
+  sourceLastUpdateTime
+    ? `${sourceLastUpdateDate} - ${sourceLastUpdateTime}`
+    : lastPriceUpdatedAt
+    ? formatDateTimeFromIso(lastPriceUpdatedAt)
+    : "---";
+
+return (
     <main className="min-h-screen bg-black text-white p-4 sm:p-6">
       <div className="max-w-[1600px] mx-auto">
         <h1 className="text-3xl font-bold mb-6">Gold Tracker</h1>
@@ -578,14 +697,20 @@ async function clearAllData() {
   <>
             <section className="rounded-2xl border border-gray-800 bg-gray-900 p-4 mb-8">
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-end">
+
                 <div>
-                  <p className="text-sm text-gray-400 mb-2">السعر الحالي المعتمد</p>
-                  <div className="rounded-xl bg-black border border-gray-700 p-3 text-white text-xl font-semibold">
-                    {savedGoldPrice > 0
-                      ? formatAed(savedGoldPrice)
-                      : "لا يوجد سعر محفوظ بعد"}
-                  </div>
-                </div>
+  <p className="text-sm text-gray-400 mb-2">السعر الحالي المعتمد</p>
+  <div className="rounded-xl bg-black border border-gray-700 p-3 text-white">
+    <div className="text-xl font-semibold">
+      {savedGoldPrice > 0 ? formatAed(savedGoldPrice) : "لا يوجد سعر محفوظ بعد"}
+    </div>
+
+    <div className="mt-3 space-y-1 text-sm text-gray-400">
+      <p>نوع آخر تحديث: {lastUpdateSourceLabel}</p>
+      <p>آخر تحديث: {lastUpdateDisplay}</p>
+    </div>
+  </div>
+</div>
 
                 <div>
                   <label
@@ -606,28 +731,29 @@ async function clearAllData() {
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3">
-                  <button
-                    onClick={saveCurrentGoldPrice}
-                    disabled={isSavingPrice}
-                    className="rounded-xl bg-white text-black px-4 py-3 font-medium disabled:opacity-50"
-                  >
-                    {isSavingPrice ? "جاري الحفظ..." : "حفظ السعر الحالي"}
-                  </button>
+  <button
+    onClick={saveCurrentGoldPrice}
+    disabled={isSavingPrice || isFetchingGoldPrice}
+    className="rounded-xl bg-white text-black px-4 py-3 font-medium disabled:opacity-50"
+  >
+    {isSavingPrice ? "جاري الحفظ..." : "حفظ السعر يدويًا"}
+  </button>
 
-                  <button
-                    onClick={() => setGoldPriceInput(String(savedGoldPrice || ""))}
-                    className="rounded-xl border border-gray-600 px-4 py-3 font-medium"
-                  >
-                    إعادة تعبئة آخر سعر
-                  </button>
+  <button
+    onClick={syncGoldPriceWithSource}
+    disabled={isFetchingGoldPrice || isSavingPrice}
+    className="rounded-xl border border-yellow-600 px-4 py-3 font-medium text-yellow-300 disabled:opacity-50"
+  >
+    {isFetchingGoldPrice ? "جاري المزامنة..." : "مزامنة مع السعر العالمي"}
+  </button>
 
-                  <button
-                    onClick={clearAllData}
-                    className="rounded-xl bg-red-700 px-4 py-3 font-medium hover:bg-red-800"
-                  >
-                    مسح كل البيانات
-                  </button>
-                </div>
+  <button
+    onClick={clearAllData}
+    className="rounded-xl bg-red-700 px-4 py-3 font-medium hover:bg-red-800"
+  >
+    مسح كل البيانات
+  </button>
+</div>
               </div>
             </section>
 
